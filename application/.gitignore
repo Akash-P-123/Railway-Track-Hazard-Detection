@@ -1,0 +1,30 @@
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Database
+*.db
+*.sqlite
+*.sqlite3
+
+# Generated artifacts
+artifacts/*
+!artifacts/.gitkeep
+
+# Model weights
+models/*.pt
+models/*.onnx
+models/*.engine
+!models/.gitkeep
+
+# Test and analysis output
+.pytest_cache/
+.coverage
+htmlcov/
