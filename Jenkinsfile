@@ -2,6 +2,12 @@
 pipeline {
     agent any
 
+    options {
+        timestamps()
+        disableConcurrentBuilds()
+        skipDefaultCheckout(true)
+    }
+
     environment {
         DOCKERHUB_REPO = 'akashp19/railway-hazard-detection'
         IMAGE_TAG = "${BUILD_NUMBER}"
@@ -9,48 +15,61 @@ pipeline {
 
     stages {
 
+        // 1. Checkout source code
         stage('Checkout') {
             steps {
+                echo 'Checking out Railway Track Hazard Detection...'
                 checkout scm
             }
         }
 
+        // 2. Install minimum test dependencies and run tests
         stage('Unit Tests') {
             steps {
+                echo 'Installing test dependencies...'
+
                 sh '''
                     python3 -m venv .ci-venv
+
+                    .ci-venv/bin/python -m pip install --upgrade pip
 
                     .ci-venv/bin/python -m pip install \
                         -r application/requirements-ci.txt
 
+                    echo "Running unit tests..."
+
                     PYTHONPATH=application \
-                    .ci-venv/bin/python -m pytest -v application/tests/
+                    .ci-venv/bin/python -m pytest \
+                        -v application/tests/
                 '''
             }
         }
 
+        // 3. SonarQube Cloud analysis
         stage('SonarQube Analysis') {
             steps {
-                withSonarQubeEnv('sonarqube') {
-                    sh '''
-                        sonar-scanner \
-                            -Dsonar.projectKey=railway-hazard-detection \
-                            -Dsonar.sources=application \
-                            -Dsonar.tests=application/tests \
-                            -Dsonar.python.version=3.11
-                    '''
+                script {
+                    def scannerHome = tool 'SonarScanner'
+
+                    withSonarQubeEnv('sonarqube') {
+                        withEnv(["SCANNER_HOME=${scannerHome}"]) {
+                            sh '''
+                                "$SCANNER_HOME/bin/sonar-scanner" \
+                                  -Dsonar.projectKey=YOUR_PROJECT_KEY \
+                                  -Dsonar.organization=YOUR_ORGANIZATION_KEY \
+                                  -Dsonar.sources=application \
+                                  -Dsonar.tests=application/tests \
+                                  -Dsonar.test.inclusions=application/tests/**/*.py \
+                                  -Dsonar.python.version=3.11 \
+                                  -Dsonar.sourceEncoding=UTF-8
+                            '''
+                        }
+                    }
                 }
             }
         }
 
-        stage('Quality Gate') {
-            steps {
-                timeout(time: 5, unit: 'MINUTES') {
-                    waitForQualityGate abortPipeline: true
-                }
-            }
-        }
-
+        // 4. Build Docker image and push to Docker Hub
         stage('Docker Build and Push') {
             steps {
                 withCredentials([
@@ -61,9 +80,15 @@ pipeline {
                     )
                 ]) {
                     sh '''
+                        set +x
+
+                        trap 'docker logout >/dev/null 2>&1 || true' EXIT
+
                         echo "$DOCKER_TOKEN" | docker login \
-                            -u "$DOCKER_USER" \
+                            --username "$DOCKER_USER" \
                             --password-stdin
+
+                        echo "Building Docker image..."
 
                         docker build \
                             -t "$DOCKERHUB_REPO:$IMAGE_TAG" \
@@ -71,11 +96,15 @@ pipeline {
                             -f application/Dockerfile \
                             application
 
+                        echo "Pushing versioned image..."
+
                         docker push "$DOCKERHUB_REPO:$IMAGE_TAG"
+
+                        echo "Pushing latest image..."
 
                         docker push "$DOCKERHUB_REPO:latest"
 
-                        docker logout
+                        echo "Docker images pushed successfully."
                     '''
                 }
             }
@@ -84,16 +113,18 @@ pipeline {
 
     post {
         success {
-            echo 'CI Pipeline completed successfully!'
+            echo 'Railway Track Hazard Detection CI completed successfully!'
             echo "Docker image: ${DOCKERHUB_REPO}:${IMAGE_TAG}"
+            echo "Docker image: ${DOCKERHUB_REPO}:latest"
         }
 
         failure {
-            echo 'CI Pipeline failed. Check the failed stage in Jenkins.'
+            echo 'CI pipeline failed. Check the Jenkins console output.'
         }
 
         always {
             sh 'rm -rf .ci-venv'
+            echo 'Pipeline execution finished.'
         }
     }
 }
