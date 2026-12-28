@@ -1,7 +1,9 @@
+
 FROM python:3.11-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
     HOST=0.0.0.0 \
     PORT=7860 \
     DATABASE_PATH=/app/data/railway.db \
@@ -14,9 +16,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
 
-COPY requirements.txt .
+# Install CPU-only PyTorch (no NVIDIA CUDA dependencies)
+RUN pip install torch torchvision \
+    --index-url https://download.pytorch.org/whl/cpu
 
-RUN pip install --no-cache-dir -r requirements.txt
+# Install application dependencies
+COPY requirements-docker.txt .
+
+RUN pip install -r requirements-docker.txt
 
 COPY . .
 
