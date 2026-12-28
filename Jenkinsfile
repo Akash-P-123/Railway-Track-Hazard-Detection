@@ -55,8 +55,8 @@ pipeline {
                         withEnv(["SCANNER_HOME=${scannerHome}"]) {
                             sh '''
                                 "$SCANNER_HOME/bin/sonar-scanner" \
-                                  -Dsonar.projectKey=YOUR_PROJECT_KEY \
-                                  -Dsonar.organization=YOUR_ORGANIZATION_KEY \
+                                  -Dsonar.projectKey=Akash-P-123_Railway-Track-Hazard-Detection \
+                                  -Dsonar.organization=akash-p-123 \
                                   -Dsonar.sources=application \
                                   -Dsonar.tests=application/tests \
                                   -Dsonar.test.inclusions=application/tests/**/*.py \
