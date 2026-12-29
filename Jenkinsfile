@@ -9,7 +9,7 @@ pipeline {
     }
 
     environment {
-        DOCKERHUB_REPO = 'akashp19/railway-hazard-detection'
+        DOCKERHUB_REPO = 'akash19p/railway-hazard-detection'
         IMAGE_TAG = "${BUILD_NUMBER}"
     }
 
