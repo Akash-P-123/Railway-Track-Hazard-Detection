@@ -15,7 +15,6 @@ pipeline {
 
     stages {
 
-        // 1. Checkout source code
         stage('Checkout') {
             steps {
                 echo 'Checking out Railway Track Hazard Detection...'
@@ -23,12 +22,13 @@ pipeline {
             }
         }
 
-        // 2. Install minimum test dependencies and run tests
         stage('Unit Tests') {
             steps {
-                echo 'Installing test dependencies...'
+                echo 'Installing CI test dependencies...'
 
                 sh '''
+                    set -eu
+
                     python3 -m venv .ci-venv
 
                     .ci-venv/bin/python -m pip install --upgrade pip
@@ -45,13 +45,12 @@ pipeline {
             }
         }
 
-        // 3. SonarCloud analysis
         stage('SonarCloud Analysis') {
             steps {
                 script {
                     def scannerHome = tool 'SonarScanner'
 
-                    withSonarQubeEnv('SonarCloud') {
+                    withSonarQubeEnv('sonarqube') {
                         withEnv(["SCANNER_HOME=${scannerHome}"]) {
                             sh '''
                                 "$SCANNER_HOME/bin/sonar-scanner" \
@@ -69,8 +68,41 @@ pipeline {
             }
         }
 
-        // 4. Automatically create Docker Hub repository if missing,
-        //    then build and push Docker images.
+        stage('Docker Repository Check') {
+            steps {
+                sh '''
+                    set -eu
+
+                    NAMESPACE="${DOCKERHUB_REPO%%/*}"
+                    REPOSITORY="${DOCKERHUB_REPO#*/}"
+
+                    RESPONSE_FILE=$(mktemp)
+                    trap 'rm -f "$RESPONSE_FILE"' EXIT
+
+                    echo "Checking Docker Hub repository..."
+                    echo "$DOCKERHUB_REPO"
+
+                    STATUS=$(curl -sS \
+                        -o "$RESPONSE_FILE" \
+                        -w "%{http_code}" \
+                        "https://hub.docker.com/v2/namespaces/$NAMESPACE/repositories/$REPOSITORY")
+
+                    if [ "$STATUS" = "200" ]; then
+                        echo "Docker Hub repository exists."
+                    elif [ "$STATUS" = "404" ]; then
+                        echo "ERROR: Docker Hub repository does not exist."
+                        echo "Create a public repository manually:"
+                        echo "https://hub.docker.com/repository/create"
+                        exit 1
+                    else
+                        echo "ERROR: Docker Hub repository check returned HTTP $STATUS"
+                        cat "$RESPONSE_FILE"
+                        exit 1
+                    fi
+                '''
+            }
+        }
+
         stage('Docker Build and Push') {
             steps {
                 withCredentials([
@@ -84,71 +116,13 @@ pipeline {
                         set +x
                         set -eu
 
-                        REPO_NAME="${DOCKERHUB_REPO#*/}"
+                        trap 'docker logout >/dev/null 2>&1 || true' EXIT
 
-                        echo "Authenticating with Docker Hub API..."
+                        echo "Validating Docker Hub credentials..."
 
-                        LOGIN_RESPONSE=$(python3 -c '
-import json, os
-print(json.dumps({
-    "username": os.environ["DOCKER_USER"],
-    "password": os.environ["DOCKER_TOKEN"]
-}))
-')
-
-                        API_TOKEN=$(curl -fsS \
-                            -X POST \
-                            https://hub.docker.com/v2/users/login/ \
-                            -H "Content-Type: application/json" \
-                            -d "$LOGIN_RESPONSE" | \
-                            python3 -c '
-import json, sys
-print(json.load(sys.stdin)["token"])
-')
-
-                        echo "Checking Docker Hub repository..."
-
-                        STATUS=$(curl -sS -o /dev/null -w "%{http_code}" \
-                            -H "Authorization: JWT $API_TOKEN" \
-                            "https://hub.docker.com/v2/repositories/$DOCKER_USER/$REPO_NAME/")
-
-                        if [ "$STATUS" = "404" ]; then
-
-                            echo "Repository does not exist. Creating..."
-
-                            CREATE_STATUS=$(curl -sS \
-                                -o /tmp/dockerhub-create.json \
-                                -w "%{http_code}" \
-                                -X POST \
-                                "https://hub.docker.com/v2/repositories/$DOCKER_USER/$REPO_NAME/" \
-                                -H "Authorization: JWT $API_TOKEN" \
-                                -H "Content-Type: application/json" \
-                                -d "{
-                                    \\"name\\": \\"$REPO_NAME\\",
-                                    \\"namespace\\": \\"$DOCKER_USER\\",
-                                    \\"is_private\\": false
-                                }")
-
-                            if [ "$CREATE_STATUS" != "201" ]; then
-                                echo "Repository creation failed: HTTP $CREATE_STATUS"
-                                cat /tmp/dockerhub-create.json
-                                rm -f /tmp/dockerhub-create.json
-                                exit 1
-                            fi
-
-                            echo "Docker Hub repository created successfully."
-
-                            rm -f /tmp/dockerhub-create.json
-
-                        elif [ "$STATUS" = "200" ]; then
-
-                            echo "Docker Hub repository already exists."
-
-                        else
-
-                            echo "Unable to check repository. HTTP $STATUS"
+                        if [ "$DOCKER_USER" != "akash19p" ]; then
+                            echo "ERROR: Jenkins Docker Hub username must be akash19p."
                             exit 1
-
                         fi
 
                         echo "Logging into Docker Hub..."
@@ -156,8 +130,6 @@ print(json.load(sys.stdin)["token"])
                         echo "$DOCKER_TOKEN" | docker login \
                             --username "$DOCKER_USER" \
                             --password-stdin
-
-                        trap 'docker logout >/dev/null 2>&1 || true' EXIT
 
                         echo "Building Docker image..."
 
@@ -183,7 +155,6 @@ print(json.load(sys.stdin)["token"])
     }
 
     post {
-
         success {
             echo 'Railway Track Hazard Detection CI completed successfully!'
             echo "Docker image: ${DOCKERHUB_REPO}:${IMAGE_TAG}"
